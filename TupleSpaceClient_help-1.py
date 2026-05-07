@@ -106,7 +106,12 @@ def main():
     finally:
         # TASK 4: Close the socket when done (already called for you — explain why
         # finally: is the right place to do this even if an error occurs above).
+
+        # TASK 4 explanation:
+        # The finally block always executes regardless of try errors,
+        # so the socket is ALWAYS closed safely to avoid resource leaks.
         sock.close()
+
 
 if __name__ == "__main__":
     main()
