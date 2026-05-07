@@ -93,7 +93,7 @@ def main():
 
             resp_size_data = receive_n(sock, 3)
             resp_size = int(resp_size_data.decode())
-            
+
             response_buffer = receive_n(sock, resp_size - 3)
 
 
