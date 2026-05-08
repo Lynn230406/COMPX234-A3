@@ -1,0 +1,3 @@
+GET silvertip 
+GET michel_montaigne 
+PUT hard_liquor an alcoholic beverage that is distilled rather than fermented

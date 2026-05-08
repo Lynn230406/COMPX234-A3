@@ -3,10 +3,6 @@ import sys
 import threading
 import time
 
-# using a lock -- see https://realpython.com/python-thread-lock/
-# sockets -- see https://realpython.com/python-sockets/#python-socket-api-overview
-
-# Shared data structures
 tuple_space = {}
 total_clients = 0
 total_operations = 0
@@ -17,30 +13,29 @@ error_count = 0
 lock = threading.Lock()
 
 def receive_n(sock, num_bytes):
-    """Read exactly num_bytes from the socket."""
     data = b""
     while len(data) < num_bytes:
         chunk = sock.recv(num_bytes - len(data))
-        if not chunk:  # Connection closed or error
+        if not chunk:
             break
         data += chunk
     return data
 
-
 def increment_stat(stat_name):
     global total_clients, total_operations, read_count, get_count, put_count, error_count
-    if stat_name == "total_clients":
-        total_clients += 1
-    elif stat_name == "total_operations":
-        total_operations += 1
-    elif stat_name == "read_count":
-        read_count += 1
-    elif stat_name == "get_count":
-        get_count += 1
-    elif stat_name == "put_count":
-        put_count += 1
-    elif stat_name == "error_count":
-        error_count += 1
+    with lock:
+        if stat_name == "total_clients":
+            total_clients += 1
+        elif stat_name == "total_operations":
+            total_operations += 1
+        elif stat_name == "read_count":
+            read_count += 1
+        elif stat_name == "get_count":
+            get_count += 1
+        elif stat_name == "put_count":
+            put_count += 1
+        elif stat_name == "error_count":
+            error_count += 1
 
 def print_stats():
     while True:
@@ -67,37 +62,22 @@ def print_stats():
             print(f"Errors: {error_count}\n")
 
 def handle_client(client_socket):
-    global tuple_space
-
     increment_stat("total_clients")
     try:
         while True:
-            # TASK 1: Read the first 3 bytes to get the message size, then read
-            # the remaining (size - 3) bytes and decode to a string.
-            # Hint: use receive_n(). If nothing arrives, client disconnected — break.
-
             size_buf = receive_n(client_socket, 3)
             if not size_buf:
                 break
             msg_size = int(size_buf.decode())
             message_buffer = receive_n(client_socket, msg_size - 3)
-            message_buffer = message_buffer.decode()
-
-
-            # Handle the request
+            message_buffer = message_buffer.decode().strip()
             response = handle_request(message_buffer)
-
-            # TASK 2: Build the response string with its size prepended (3 digits + space),
-            # then send it. Hint: total size = len(response) + 4. Use sendall().
-
             full_response = f"{len(response) + 4:03d} {response}"
             client_socket.sendall(full_response.encode())
-
-    except (socket.error, ValueError):
+    except:
         pass
     finally:
         client_socket.close()
-
 def handle_request(message):
     global tuple_space
     increment_stat("total_operations")
@@ -105,103 +85,75 @@ def handle_request(message):
         increment_stat("error_count")
         return "ERR Invalid message"
 
-    # split(" ", 2) keeps values with spaces intact in parts[2]
-    parts = message.split(" ", 2)
+    parts = message.split(" ", 1)
     if len(parts) < 2:
         increment_stat("error_count")
         return "ERR Invalid message"
 
     op = parts[0]
-    key = parts[1]
+    rest = parts[1]
+
+    if op in ("R", "G"):
+        key = rest
+        val = ""
+    elif op == "P":
+        kv_parts = rest.split(" ", 1)
+        if len(kv_parts) < 2:
+            increment_stat("error_count")
+            return "ERR Invalid PUT"
+        key = kv_parts[0]
+        val = kv_parts[1]
+    else:
+        increment_stat("error_count")
+        return "ERR Unknown operation"
+
     if len(key) > 999:
         increment_stat("error_count")
         return "ERR Key too long"
 
     with lock:
         if op == "R":
-            # TASK 3: READ — look up key in tuple_space.
-            # Return "OK (<key>, <value>) read" or "ERR <key> does not exist".
             increment_stat("read_count")
-
             if key in tuple_space:
-                value = tuple_space[key]
-                return f"OK ({key}, {value}) read"
+                return f"OK ({key}, {tuple_space[key]}) read"
             else:
                 increment_stat("error_count")
                 return f"ERR {key} does not exist"
-
 
         elif op == "G":
-            # TASK 4: GET — remove key from tuple_space and return its value.
-            # Return "OK (<key>, <value>) removed" or "ERR <key> does not exist".
-            # Hint: dict.pop(key, None) removes and returns the value, or None if missing.
             increment_stat("get_count")
-
-            value = tuple_space.pop(key, None)
-            if value is not None:
-                return f"OK ({key}, {value}) removed"
+            val = tuple_space.pop(key, None)
+            if val is not None:
+                return f"OK ({key}, {val}) removed"
             else:
                 increment_stat("error_count")
                 return f"ERR {key} does not exist"
 
-
         elif op == "P":
-            if len(parts) < 3:
-                increment_stat("error_count")
-                return "ERR Invalid PUT"
-            value = parts[2]
-            # TASK 5: PUT — add (key, value) only if key does not already exist.
-            # Validate: len(value) <= 999 and len(key + " " + value) <= 970.
-            # Return "OK (<key>, <value>) added" or "ERR <key> already exists".
-            increment_stat("put_count")
-
             if key in tuple_space:
                 increment_stat("error_count")
                 return f"ERR {key} already exists"
-
-            if len(value) > 999:
+            if len(val) > 999 or (len(key) + 1 + len(val)) > 970:
                 increment_stat("error_count")
-                return "ERR Value too long"
-
-            if len(key + " " + value) > 970:
-                increment_stat("error_count")
-                return "ERR Key+value too long"
-
-            tuple_space[key] = value
-            return f"OK ({key}, {value}) added"
-
-
-        else:
-            increment_stat("error_count")
-            return "ERR Unknown operation"
-
+                return "ERR Too long"
+            tuple_space[key] = val
+            return f"OK ({key}, {val}) added"
 
 def main():
     if len(sys.argv) != 2:
-        print("Usage: python3 TupleSpaceServer.py <port>")
+        print("Usage: python TupleSpaceServer.py <port>")
         sys.exit(1)
-
     port = int(sys.argv[1])
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_socket.bind(("", port))
     server_socket.listen(5)
     print(f"Server started on port {port}")
-
-    # Start the stats printing thread (daemon=True means it stops when main exits)
-    stats_thread = threading.Thread(target=print_stats, daemon=True)
-    stats_thread.start()
-
+    threading.Thread(target=print_stats, daemon=True).start()
     try:
         while True:
-            # Wait for a client to connect, then spawn a new thread for it
-            (client_socket, address) = server_socket.accept()
-            print(f"Connection from {address} accepted.")
-            print(f"Create a new thread that will deal with the client which just connected.")
-            client_thread = threading.Thread(target=handle_client, args=(client_socket,))
-            client_thread.start()
+            client_sock, addr = server_socket.accept()
+            threading.Thread(target=handle_client, args=(client_sock,)).start()
     except KeyboardInterrupt:
-        print("Shutting down server...")
-    finally:
         server_socket.close()
 
 if __name__ == "__main__":
